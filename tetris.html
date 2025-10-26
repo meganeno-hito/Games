@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>テトリス</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            /* 背景色の変更 */
+            background-color: #efefff; 
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        .game-wrapper {
+            display: flex;
+            gap: 20px;
+            align-items: flex-start;
+        }
+
+        .game-container {
+            background-color: #fff;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* Canvasの親要素に相対配置を設定 */
+        .canvas-wrapper {
+            position: relative;
+            /* 修正: Canvasのボーダー幅(5px*2)を考慮してサイズを調整 */
+            width: 210px; 
+            height: 410px; 
+            margin-bottom: 5px; /* 下部に隙間 */
+        }
+
+        canvas {
+            border: 5px solid #333;
+            background-color: #111;
+            display: block;
+            /* 下の隙間を視覚的に表現するため、Canvasを上部に配置 */
+            position: absolute; 
+            top: 0;
+            left: 0;
+        }
+
+        .info-panel {
+            width: 150px;
+            background-color: #eee;
+            padding: 15px;
+            border-radius: 5px;
+            box-shadow: inset 0 0 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .score-display, .next-display-title {
+            margin-bottom: 10px;
+            font-size: 1.2em;
+            font-weight: bold;
+        }
+
+        .next-box {
+            border: 2px solid #ccc;
+            background-color: #fff;
+            margin-top: 5px;
+            margin-bottom: 20px;
+            width: 80px;
+            height: 80px;
+            margin-left: auto;
+            margin-right: auto;
+            position: relative;
+        }
+
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+        button {
+            padding: 10px 20px;
+            font-size: 1.1em;
+            cursor: pointer;
+            background-color: #007bff;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            transition: background-color 0.3s;
+        }
+
+        button:hover {
+            background-color: #0056b3;
+        }
+
+        #pauseButton {
+            background-color: #ffc107;
+            color: #333;
+        }
+        #pauseButton:hover {
+            background-color: #e0a800;
+        }
+
+        #gameOverMessage {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.8);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .hidden {
+            display: none !important; 
+        }
+    </style>
+</head>
+
+<body>
+    <div class="game-container">
+        <h1>テトリス</h1>
+        
+        <div class="game-wrapper">
+            <div class="info-panel">
+                <div class="score-display">スコア: <span id="score">0</span></div>
+
+                <div class="next-display-title">NEXT</div>
+                <div class="next-box">
+                    <canvas id="nextCanvas" width="80" height="80"></canvas>
+                </div>
+                
+                <div class="controls">
+                    <button id="startButton">ゲーム開始</button>
+                    <button id="pauseButton" class="hidden">一時停止</button>
+                </div>
+                <p>操作: ← →（移動）<br> ↑（回転）
+		<br> ↓（ダウン）<br> space（下まで落下）</p>
+            </div>
+
+            <div class="canvas-wrapper">
+                <canvas id="tetrisCanvas" width="200" height="400"></canvas>
+                
+                <div id="gameOverMessage" class="hidden">
+                    <h2>ゲームオーバー！</h2>
+                    <p>最終スコア: <span id="finalScore">0</span></p>
+                    <button id="restartButton">リトライ</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    // ==========================================================
+    // 1. 基本設定と初期化
+    // ==========================================================
+    const canvas = document.getElementById('tetrisCanvas');
+    const ctx = canvas.getContext('2d');
+    const nextCanvas = document.getElementById('nextCanvas');
+    const nextCtx = nextCanvas.getContext('2d');
+    
+    const scoreElement = document.getElementById('score');
+    const startButton = document.getElementById('startButton');
+    const pauseButton = document.getElementById('pauseButton');
+    const gameOverMessage = document.getElementById('gameOverMessage');
+    const restartButton = document.getElementById('restartButton');
+    const finalScoreElement = document.getElementById('finalScore');
+
+    const COLS = 10;
+    const ROWS = 20;
+    const BLOCK_SIZE = 20;
+    const NEXT_BLOCK_SIZE = 20;
+    
+    canvas.width = COLS * BLOCK_SIZE;
+    canvas.height = ROWS * BLOCK_SIZE;
+
+    let board = [];
+    let score = 0;
+    let currentPiece = null;
+    let nextPiece = null;
+    let requestId = null;
+    let lastTime = 0;
+    let dropCounter = 0;
+    const dropInterval = 1000;
+    let isPaused = false;
+    let isGameOver = true;
+
+    // パステル調の色
+    const PIECES = [
+        { shape: [[0,0,0,0], [1,1,1,1], [0,0,0,0], [0,0,0,0]], color: '#88D8C0' }, // I
+        { shape: [[0,0,1], [1,1,1], [0,0,0]], color: '#FFB347' }, // L
+        { shape: [[1,0,0], [1,1,1], [0,0,0]], color: '#AEC6CF' }, // J
+        { shape: [[0,1,0], [1,1,1], [0,0,0]], color: '#B39EB5' }, // T
+        { shape: [[1,1], [1,1]], color: '#FFFF99' }, // O
+        { shape: [[0,1,1], [1,1,0], [0,0,0]], color: '#FF6961' }, // S
+        { shape: [[1,1,0], [0,1,1], [0,0,0]], color: '#77DD77' } // Z
+    ];
+
+    // ==========================================================
+    // 2. ピース生成・管理
+    // ==========================================================
+    
+    function createBoard() {
+        return Array.from({length: ROWS}, () => Array(COLS).fill(0));
+    }
+
+    function createPiece() {
+        const randomIndex = Math.floor(Math.random() * PIECES.length);
+        const newPiece = PIECES[randomIndex];
+        
+        return {
+            shape: newPiece.shape.map(row => [...row]),
+            color: newPiece.color,
+            x: Math.floor(COLS / 2) - Math.floor(newPiece.shape[0].length / 2),
+            y: 0
+        };
+    }
+    
+    function setNextPiece() {
+        if (!nextPiece) {
+            nextPiece = createPiece();
+        }
+        currentPiece = nextPiece;
+        nextPiece = createPiece();
+        drawNextPiece();
+
+        if (isColliding(currentPiece, currentPiece.x, currentPiece.y)) {
+            gameOver();
+        }
+    }
+
+
+    // ==========================================================
+    // 3. ゲームロジックの関数
+    // ==========================================================
+    
+    function isColliding(piece, newX, newY) {
+        const shape = piece.shape;
+        for (let y = 0; y < shape.length; y++) {
+            for (let x = 0; x < shape[y].length; x++) {
+                if (shape[y][x] !== 0) {
+                    const boardX = newX + x;
+                    const boardY = newY + y;
+
+                    if (boardX < 0 || boardX >= COLS) {
+                        return true;
+                    }
+                    if (boardY >= ROWS) {
+                        return true;
+                    }
+                    if (boardY >= 0 && board[boardY][boardX] !== 0) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    function merge(piece) {
+        for (let y = 0; y < piece.shape.length; y++) {
+            for (let x = 0; x < piece.shape[y].length; x++) {
+                if (piece.shape[y][x] !== 0) {
+                    if (piece.y + y < 0) {
+                        return true; 
+                    }
+                    board[piece.y + y][piece.x + x] = piece.color;
+                }
+            }
+        }
+        return false;
+    }
+
+    function clearLines() {
+        let linesCleared = 0;
+        
+        outer: for (let y = ROWS - 1; y >= 0; y--) {
+            for (let x = 0; x < COLS; x++) {
+                if (board[y][x] === 0) {
+                    continue outer;
+                }
+            }
+            
+            linesCleared++;
+            
+            for (let k = y; k > 0; k--) {
+                board[k] = board[k - 1];
+            }
+            board[0] = Array(COLS).fill(0);
+            y++;
+        }
+
+        // ★修正: スコアリングロジックを実装
+        if (linesCleared > 0) {
+            let baseScore = 0;
+            switch(linesCleared) {
+                case 1:
+                    baseScore = 100;
+                    break;
+                case 2:
+                    baseScore = 300;
+                    break;
+                case 3:
+                    baseScore = 500;
+                    break;
+                case 4:
+                    baseScore = 800; // Tetrisボーナス
+                    break;
+                default:
+                    baseScore = 0;
+            }
+            
+            score += baseScore;
+            scoreElement.innerText = score;
+        }
+    }
+
+    function rotate(piece) {
+        const shape = piece.shape;
+        const newShape = shape[0].map((_, index) => 
+            shape.map(row => row[index]).reverse()
+        );
+
+        if (!isColliding({ ...piece, shape: newShape }, piece.x, piece.y)) {
+            piece.shape = newShape;
+        }
+    }
+
+    // ★新規追加: ゴーストピースの最終Y座標を計算する関数
+    function getGhostY(piece) {
+        let y = piece.y;
+        while (!isColliding(piece, piece.x, y + 1)) {
+            y++;
+        }
+        return y;
+    }
+
+
+    // ==========================================================
+    // 4. 描画関数
+    // ==========================================================
+
+    function drawBlock(ctx, x, y, color, blockSize) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x * blockSize, y * blockSize, blockSize, blockSize);
+        ctx.strokeStyle = '#333';
+        ctx.strokeRect(x * blockSize, y * blockSize, blockSize, blockSize);
+    }
+    
+    function drawNextPiece() {
+        nextCtx.fillStyle = '#fff';
+        nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+        
+        if (nextPiece) {
+            const offsetX = (nextCanvas.width - nextPiece.shape[0].length * NEXT_BLOCK_SIZE) / 2;
+            const offsetY = (nextCanvas.height - nextPiece.shape.length * NEXT_BLOCK_SIZE) / 2;
+            
+            nextPiece.shape.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        drawBlock(nextCtx, 
+                                  x + offsetX / NEXT_BLOCK_SIZE, 
+                                  y + offsetY / NEXT_BLOCK_SIZE, 
+                                  nextPiece.color, 
+                                  NEXT_BLOCK_SIZE);
+                    }
+                });
+            });
+        }
+    }
+
+    function drawGrid() {
+        ctx.strokeStyle = '#222';
+        ctx.lineWidth = 0.5;
+
+        for (let x = 0; x < COLS; x++) {
+            ctx.beginPath();
+            ctx.moveTo(x * BLOCK_SIZE, 0);
+            ctx.lineTo(x * BLOCK_SIZE, canvas.height);
+            ctx.stroke();
+        }
+
+        for (let y = 0; y < ROWS; y++) {
+            ctx.beginPath();
+            ctx.moveTo(0, y * BLOCK_SIZE);
+            ctx.lineTo(canvas.width, y * BLOCK_SIZE);
+            ctx.stroke();
+        }
+    }
+
+    function draw() {
+        ctx.fillStyle = '#111';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        drawGrid();
+
+        // 1. ボードに固定されたブロックを描画
+        board.forEach((row, y) => {
+            row.forEach((color, x) => {
+                if (color !== 0) {
+                    drawBlock(ctx, x, y, color, BLOCK_SIZE);
+                }
+            });
+        });
+
+        // 2. ★新規: ゴーストピース（落下予測）を描画
+        if (currentPiece) {
+            const ghostY = getGhostY(currentPiece);
+            
+            // 透明度を設定 (0.3=30%の透明度)
+            ctx.globalAlpha = 0.3; 
+            currentPiece.shape.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        // 最終落下位置 (ghostY) に描画
+                        drawBlock(ctx, currentPiece.x + x, ghostY + y, currentPiece.color, BLOCK_SIZE);
+                    }
+                });
+            });
+            // 透明度を元に戻す
+            ctx.globalAlpha = 1.0; 
+
+            // 3. 現在のピースを不透明で描画
+            currentPiece.shape.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        drawBlock(ctx, currentPiece.x + x, currentPiece.y + y, currentPiece.color, BLOCK_SIZE);
+                    }
+                });
+            });
+        }
+    }
+
+
+    // ==========================================================
+    // 5. メインループと入力処理
+    // ==========================================================
+
+    function pieceDrop() {
+        if (!currentPiece) return;
+
+        const newY = currentPiece.y + 1;
+        if (!isColliding(currentPiece, currentPiece.x, newY)) {
+            currentPiece.y = newY;
+        } else {
+            const isGameOverFlag = merge(currentPiece);
+            if (isGameOverFlag) {
+                 gameOver();
+                 return;
+            }
+            
+            clearLines();
+            setNextPiece();
+        }
+    }
+
+    function gameLoop(time = 0) {
+        requestId = requestAnimationFrame(gameLoop);
+
+        if (isPaused || isGameOver) {
+            return; 
+        }
+
+        const deltaTime = time - lastTime;
+        lastTime = time;
+        dropCounter += deltaTime;
+
+        if (dropCounter > dropInterval) {
+            pieceDrop();
+            dropCounter = 0;
+        }
+
+        draw();
+    }
+
+// ★この関数全体を置き換えてください
+document.addEventListener('keydown', event => {
+    if (isPaused || isGameOver || !currentPiece) return;
+
+    let newX = currentPiece.x;
+    let newY = currentPiece.y;
+    let shouldDraw = false;
+    let isHardDrop = false;
+
+    switch (event.key) {
+        case 'ArrowLeft':
+        case 'a':
+            newX--;
+            shouldDraw = true;
+            break;
+        case 'ArrowRight':
+        case 'd':
+            newX++;
+            shouldDraw = true;
+            break;
+        case 'ArrowDown':
+        case 's':
+            newY++;
+            shouldDraw = true;
+            break;
+        // ★変更: ArrowUp（W）は回転
+        case 'ArrowUp':
+        case 'w':
+            event.preventDefault();
+            rotate(currentPiece);
+            shouldDraw = true;
+            break;
+        // ★変更: Spaceキーをハードドロップに割り当て
+        case ' ':
+            event.preventDefault(); // スクロール防止
+            isHardDrop = true;
+            break;
+        default:
+            return;
+    }
+    
+    // ハードドロップ処理 (スペースキーで実行)
+    if (isHardDrop) {
+        currentPiece.y = getGhostY(currentPiece); // ゴーストピースの位置まで一気に移動
+        const isGameOverFlag = merge(currentPiece);
+        if (isGameOverFlag) {
+             gameOver();
+             return;
+        }
+        clearLines();
+        setNextPiece();
+        draw();
+        return;
+    }
+
+    // 移動・回転処理
+    if ((event.key === 'ArrowUp' || event.key === 'w' ) || (shouldDraw && !isColliding(currentPiece, newX, newY))) {
+        currentPiece.x = newX;
+        currentPiece.y = newY;
+        draw();
+    }
+    
+    // ソフトドロップ（加速）処理
+    if ((event.key === 'ArrowDown' || event.key === 's') && shouldDraw && !isColliding(currentPiece, newX, newY)) {
+        dropCounter = dropInterval; 
+    }
+});
+    // ==========================================================
+    // 6. ゲーム状態管理
+    // ==========================================================
+
+    function startGame() {
+        score = 0;
+        scoreElement.innerText = score;
+        board = createBoard();
+        isPaused = false;
+        isGameOver = false;
+        
+        nextPiece = createPiece();
+        setNextPiece(); 
+
+        gameOverMessage.classList.add('hidden');
+        startButton.classList.add('hidden');
+        pauseButton.classList.remove('hidden');
+        pauseButton.innerText = '一時停止';
+
+        lastTime = performance.now(); 
+        dropCounter = 0;
+        if (requestId) cancelAnimationFrame(requestId);
+        requestId = requestAnimationFrame(gameLoop);
+    }
+    
+    function togglePause() {
+        isPaused = !isPaused;
+        if (isPaused) {
+            pauseButton.innerText = '再開';
+        } else {
+            lastTime = performance.now(); 
+            pauseButton.innerText = '一時停止';
+        }
+        draw();
+    }
+
+    function gameOver() {
+        if (isGameOver) return;
+        isGameOver = true;
+        
+        currentPiece = null; 
+        nextPiece = null;
+        
+        finalScoreElement.innerText = score;
+        gameOverMessage.classList.remove('hidden');
+        pauseButton.classList.add('hidden');
+        drawNextPiece(); 
+        draw(); 
+        
+        restartButton.focus(); 
+    }
+
+    // イベントリスナーの設定
+    startButton.addEventListener('click', startGame);
+    restartButton.addEventListener('click', startGame);
+    pauseButton.addEventListener('click', togglePause);
+
+    // 初期描画
+    document.addEventListener('DOMContentLoaded', () => {
+        gameOverMessage.classList.add('hidden');
+        draw();
+        drawNextPiece();
+    });
+</script>
+</body>
+</html>
